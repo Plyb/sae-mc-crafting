@@ -5,7 +5,6 @@ import torch
 
 ```python
 from jaxtyping import Int, Float
-Recipe = Int[torch.Tensor, "3 3"]
 RecipeBatch = Int[torch.Tensor, "b 3 3"]
 ```
 
@@ -167,48 +166,12 @@ def load_crafting_dataset(size: DatasetSize):
 ```
 
 ```python
-dataset = load_crafting_dataset('tiny').with_format('torch')
-```
-
-```python
-dataset['train'][0]
-```
-
-```python
-len(dataset['train']) * 20 # chinchilla optimal
-```
-
-```python
-tokenizer = Tokenizer()
-tags = Tags(tokenizer)
-config = CraftingCNNConfig(
-    embedding_dim=16,
-    hidden_dim=16,
-    n_layers_2by2=4,
-    n_layers_1by1=4,
-)
-```
-
-```python
-cnn = CraftingCNN(config, tokenizer, tags).to('cuda')
-```
-
-```python
 def parameter_count(model: CraftingCNN):
     return sum(p.numel() for p in model.parameters())
 ```
 
 ```python
-parameter_count(cnn)
-```
-
-```python
-input = dataset['train'][0]['recipe'].view(1, 3, 3).to('cuda')
-label = dataset['train'][0]['result'].view(1).to('cuda')
-result_logits, tag_probs, loss = cnn(input, label)
-```
-
-```python
+from typing import Dict
 def top_predictions_results(tokenizer: Tokenizer, results_logits: Int[torch.Tensor, "num_result_ids"], top_k=5) -> Dict[str, float]:
     with torch.no_grad():
         result_probs = results_logits.softmax(dim=0)
@@ -220,19 +183,13 @@ def top_predictions_results(tokenizer: Tokenizer, results_logits: Int[torch.Tens
 ```
 
 ```python
-top_predictions_results(tokenizer, result_logits.squeeze(0))
-```
-
-```python
 def predicted_tags(tags: Tags, tags_probs: Float[torch.Tensor, "num_tags"], threshold=0.5) -> Dict[str, float]:
     return {tags.ids_to_tags[tag_id]: prob.item() for tag_id, prob in enumerate(tags_probs) if prob.item() > threshold}
 ```
 
 ```python
-predicted_tags(tags, tag_probs.squeeze(0), threshold=0.1)
-```
+from datasets import Dataset
 
-```python
 def split_loss(split: str):
     def _split_loss(model: CraftingCNN, dataset: Dataset):
         _, _, losses = model(dataset[split]['recipe'][:].to('cuda'), dataset[split]['result'][:].to('cuda'))
@@ -294,11 +251,46 @@ def train(model: CraftingCNN, dataset: Dataset, metrics: Dict[str, Callable[[Cra
 ```
 
 ```python
+dataset = load_crafting_dataset('tiny').with_format('torch')
+```
+
+```python
+tokenizer = Tokenizer()
+tags = Tags(tokenizer)
+config = CraftingCNNConfig(
+    embedding_dim=16,
+    hidden_dim=16,
+    n_layers_2by2=4,
+    n_layers_1by1=4,
+)
+```
+
+```python
+cnn = CraftingCNN(config, tokenizer, tags).to('cuda')
+```
+
+```python
+input = dataset['train'][0]['recipe'].view(1, 3, 3).to('cuda')
+label = dataset['train'][0]['result'].view(1).to('cuda')
+result_logits, tag_probs, loss = cnn(input, label)
+tokenizer.decode_result_items(label)
+```
+
+```python
+top_predictions_results(tokenizer, result_logits.squeeze(0))
+```
+
+```python
+predicted_tags(tags, tag_probs.squeeze(0), threshold=0.1)
+```
+
+```python
 train(cnn, dataset, {'train loss': train_loss, 'val loss': validation_loss, 'result accuracy': result_accuracy, 'tags': tags_accuracy})
 ```
 
 ```python
-result_logits, _, _ = cnn(input)
-top_predictions_results(tokenizer, result_logits.squeeze())
+result_logits, tags_probs, _ = cnn(input)
+print(top_predictions_results(tokenizer, result_logits.squeeze()))
+print(predicted_tags(tags, tags_probs.squeeze(0), threshold=0.1))
 ```
 
