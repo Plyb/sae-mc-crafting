@@ -191,31 +191,83 @@ def predicted_tags(tags: Tags, tags_probs: Float[torch.Tensor, "num_tags"], thre
 from datasets import Dataset
 
 def split_loss(split: str):
-    def _split_loss(model: CraftingCNN, dataset: Dataset):
-        _, _, losses = model(dataset[split]['recipe'][:].to('cuda'), dataset[split]['result'][:].to('cuda'))
-        return losses.mean().item()
+    def _split_loss(model: CraftingCNN, dataset: Dataset, batch_size: int):
+        total_loss = 0
+        dataloader = DataLoader(dataset[split], batch_size=batch_size)
+        for batch in dataloader:
+            _, _, batch_losses = model(batch['recipe'].to('cuda'), batch['result'].to('cuda'))
+            total_loss += batch_losses.sum().item()
+        return total_loss / len(dataset)
     return _split_loss
 
 train_loss = split_loss('train')
 validation_loss = split_loss('validation')
 
-def result_accuracy(model: CraftingCNN, dataset: Dataset):
+def result_accuracy(model: CraftingCNN, dataset: Dataset, batch_size: int):
     tokenizer = model.tokenizer
-    
-    result_logits_batch, _, _ = model(dataset['validation']['recipe'][:].to('cuda'), dataset['validation']['result'][:].to('cuda'))
-    predictions = [next(iter(top_predictions_results(tokenizer, result_logits, top_k=1).keys())) for result_logits in result_logits_batch]
-    labels = tokenizer.decode_result_items(dataset['validation']['result'][:])
 
-    return sum(1 for prediction, label in zip(predictions, labels) if prediction == label) / len(predictions)
+    dataloader = DataLoader(dataset['validation'], batch_size=batch_size)
 
-def tags_accuracy(model: CraftingCNN, dataset: Dataset):
+    correct_predictions = 0
+    for batch in dataloader:
+        result_logits_batch, _, _ = model(batch['recipe'].to('cuda'), batch['result'].to('cuda'))
+
+        predictions = [next(iter(top_predictions_results(tokenizer, result_logits, top_k=1).keys())) for result_logits in result_logits_batch]
+        labels = tokenizer.decode_result_items(batch['result'])
+        correct_predictions = sum(1 for prediction, label in zip(predictions, labels) if prediction == label)
+
+    return correct_predictions / len(dataset)
+
+def tags_accuracy(model: CraftingCNN, dataset: Dataset, batch_size: int):
     tags = model.tags
 
-    tags_labels = tags.get_tag_ids(dataset['validation']['result'][:]).float()
-    _, tags_probs, _ = model(dataset['validation']['recipe'][:].to('cuda'), dataset['validation']['result'][:].to('cuda'))
+    dataloader = DataLoader(dataset['validation'], batch_size=batch_size)
+    
+    total_tag_inaccuracy = 0
+    for batch in dataloader:
+        tags_labels = tags.get_tag_ids(batch['result']).float()
+        _, tags_probs, _ = model(batch['recipe'].to('cuda'), batch['result'].to('cuda'))
 
-    return (tags_labels - tags_probs).abs().mean().item()
+        total_tag_inaccuracy += (tags_labels - tags_probs).abs().sum().item()
 
+    return total_tag_inaccuracy / (len(dataset) * tags.num_tags())
+
+```
+
+```python
+import gc
+def is_batch_size_functional(fabric: Fabric, model: CraftingCNN, dataset: Dataset, batch_size: int):
+    batch = dataset['train'][:batch_size]
+    try:
+        _, _, loss = model(batch['recipe'].to('cuda'), batch['result'].to('cuda'))
+        fabric.backward(loss)
+        return True
+    except torch.OutOfMemoryError:
+        return False
+
+def find_optimal_batch_size(fabric: Fabric, model: CraftingCNN, dataset: Dataset, run_id: str):
+    init_ckpt_path = f'/home/kobyjl/nobackup/autodelete/cs674/final/runs/{run_id}/checkpoints/init.ckpt'
+    fabric.save(init_ckpt_path, {'model': model})
+
+    batch_size = 1
+    dataset_size = len(dataset['train'])
+    max_batch_size = min(dataset_size, 16_000)
+    while batch_size < dataset_size:
+        if is_batch_size_functional(fabric, model, dataset, batch_size * 2):
+            batch_size *= 2
+        else:
+            batch_size //= 2 # give some breathing room
+            break
+
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    fabric.load(init_ckpt_path, {'model': model})
+
+    gc.collect()
+    torch.cuda.empty_cache()
+
+    return batch_size
 ```
 
 ```python
@@ -224,25 +276,33 @@ from torch.utils.data import DataLoader
 import torch.optim as optim
 from typing import Callable, Any, Dict
 from collections import deque
+from datetime import datetime
 
 def train(model: CraftingCNN, dataset: Dataset, metrics: Dict[str, Callable[[CraftingCNN, Dataset], Any]]):
+    run_id = datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
     fabric = Fabric()
 
     model, optimizer = fabric.setup(model, optim.AdamW(model.parameters()))
 
-    dataloader = DataLoader(dataset['train'], shuffle=True, batch_size=32)
+    print(torch.cuda.memory_summary())
+    batch_size = find_optimal_batch_size(fabric, model, dataset, run_id)
+    print(f'training with batch size {batch_size}')
+    print(torch.cuda.memory_summary())
+
+    dataloader = DataLoader(dataset['train'], shuffle=True, batch_size=batch_size)
     dataloader = fabric.setup_dataloaders(dataloader)
 
     last_val_losses = deque([float('inf')], maxlen=3)
 
-    for epoch in range(100):
-        for batch_idx, recipe in enumerate(dataloader):
+    for epoch in range(1):
+        for batch_idx, batch in enumerate(dataloader):
             optimizer.zero_grad()
-            _, _, loss = model(recipe['recipe'].to('cuda'), recipe['result'].to('cuda'))
+            _, _, loss = model(batch['recipe'].to('cuda'), batch['result'].to('cuda'))
             fabric.backward(loss)
             optimizer.step()
-        print(epoch, {name: metric(model, dataset) for name, metric in metrics.items()})
-        val_loss = train_loss(model, dataset)
+        torch.cuda.empty_cache()
+        print(epoch, {name: metric(model, dataset, batch_size) for name, metric in metrics.items()})
+        val_loss = train_loss(model, dataset, batch_size) # should this be just a portion of the train data?
         if all(map(lambda other: val_loss > other, last_val_losses)):
             print('breaking early')
             break
@@ -251,15 +311,15 @@ def train(model: CraftingCNN, dataset: Dataset, metrics: Dict[str, Callable[[Cra
 ```
 
 ```python
-dataset = load_crafting_dataset('tiny').with_format('torch')
+dataset = load_crafting_dataset('small').with_format('torch')
 ```
 
 ```python
 tokenizer = Tokenizer()
 tags = Tags(tokenizer)
 config = CraftingCNNConfig(
-    embedding_dim=16,
-    hidden_dim=16,
+    embedding_dim=2048,
+    hidden_dim=2048,
     n_layers_2by2=4,
     n_layers_1by1=4,
 )
@@ -267,6 +327,7 @@ config = CraftingCNNConfig(
 
 ```python
 cnn = CraftingCNN(config, tokenizer, tags).to('cuda')
+parameter_count(cnn)
 ```
 
 ```python
@@ -281,7 +342,7 @@ top_predictions_results(tokenizer, result_logits.squeeze(0))
 ```
 
 ```python
-predicted_tags(tags, tag_probs.squeeze(0), threshold=0.1)
+predicted_tags(tags, tag_probs.squeeze(0), threshold=0.5)
 ```
 
 ```python
