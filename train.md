@@ -236,6 +236,8 @@ def tags_accuracy(model: CraftingCNN, dataset: Dataset, batch_size: int):
 
 ```python
 import gc
+import torch.optim as optim
+
 def is_batch_size_functional(fabric: Fabric, model: CraftingCNN, dataset: Dataset, batch_size: int):
     batch = dataset['train'][:batch_size]
     try:
@@ -245,9 +247,9 @@ def is_batch_size_functional(fabric: Fabric, model: CraftingCNN, dataset: Datase
     except torch.OutOfMemoryError:
         return False
 
-def find_optimal_batch_size(fabric: Fabric, model: CraftingCNN, dataset: Dataset, run_id: str):
+def find_optimal_batch_size(fabric: Fabric, model: CraftingCNN, dataset: Dataset, optimizer: optim.Optimizer, run_id: str):
     init_ckpt_path = f'/home/kobyjl/nobackup/autodelete/cs674/final/runs/{run_id}/checkpoints/init.ckpt'
-    fabric.save(init_ckpt_path, {'model': model})
+    fabric.save(init_ckpt_path, { 'model': model, 'optimizer': optimizer })
 
     batch_size = 1
     dataset_size = len(dataset['train'])
@@ -262,7 +264,7 @@ def find_optimal_batch_size(fabric: Fabric, model: CraftingCNN, dataset: Dataset
     gc.collect()
     torch.cuda.empty_cache()
 
-    fabric.load(init_ckpt_path, {'model': model})
+    fabric.load(init_ckpt_path, { 'model': model, 'optimizer': optimizer })
 
     gc.collect()
     torch.cuda.empty_cache()
@@ -278,23 +280,25 @@ from typing import Callable, Any, Dict
 from collections import deque
 from datetime import datetime
 
-def train(model: CraftingCNN, dataset: Dataset, metrics: Dict[str, Callable[[CraftingCNN, Dataset], Any]]):
+def train(model: CraftingCNN, dataset: Dataset, metrics: Dict[str, Callable[[CraftingCNN, Dataset, int], Any]]):
     run_id = datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
+
+    checkpoint_folder = f'/home/kobyjl/nobackup/autodelete/cs674/final/runs/{run_id}/checkpoints'
+
     fabric = Fabric()
 
     model, optimizer = fabric.setup(model, optim.AdamW(model.parameters()))
 
-    print(torch.cuda.memory_summary())
-    batch_size = find_optimal_batch_size(fabric, model, dataset, run_id)
+    batch_size = find_optimal_batch_size(fabric, model, dataset, optimizer, run_id)
     print(f'training with batch size {batch_size}')
-    print(torch.cuda.memory_summary())
 
     dataloader = DataLoader(dataset['train'], shuffle=True, batch_size=batch_size)
     dataloader = fabric.setup_dataloaders(dataloader)
 
     last_val_losses = deque([float('inf')], maxlen=3)
+    best_val_loss_so_far = float('inf')
 
-    for epoch in range(1):
+    for epoch in range(100):
         for batch_idx, batch in enumerate(dataloader):
             optimizer.zero_grad()
             _, _, loss = model(batch['recipe'].to('cuda'), batch['result'].to('cuda'))
@@ -308,18 +312,23 @@ def train(model: CraftingCNN, dataset: Dataset, metrics: Dict[str, Callable[[Cra
             break
         last_val_losses.append(val_loss)
 
+        if val_loss < best_val_loss_so_far:
+            fabric.save(f'{checkpoint_folder}/best.ckpt', { 'model': model, 'optimizer': optimizer })
+
+    fabric.load(f'{checkpoint_folder}/best.ckpt', { 'model': model, 'optimizer': optimizer })
+
 ```
 
 ```python
-dataset = load_crafting_dataset('small').with_format('torch')
+dataset = load_crafting_dataset('tiny').with_format('torch')
 ```
 
 ```python
 tokenizer = Tokenizer()
 tags = Tags(tokenizer)
 config = CraftingCNNConfig(
-    embedding_dim=2048,
-    hidden_dim=2048,
+    embedding_dim=16,
+    hidden_dim=32,
     n_layers_2by2=4,
     n_layers_1by1=4,
 )
@@ -342,11 +351,15 @@ top_predictions_results(tokenizer, result_logits.squeeze(0))
 ```
 
 ```python
-predicted_tags(tags, tag_probs.squeeze(0), threshold=0.5)
+predicted_tags(tags, tag_probs.squeeze(0), threshold=0.6)
 ```
 
 ```python
 train(cnn, dataset, {'train loss': train_loss, 'val loss': validation_loss, 'result accuracy': result_accuracy, 'tags': tags_accuracy})
+```
+
+```python
+train_loss(cnn, dataset, 2058)
 ```
 
 ```python
