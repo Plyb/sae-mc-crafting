@@ -1,4 +1,5 @@
 data/
 tokenizer/
 slurm-*
-*.py
+data_prep.py
+__pycache__/
