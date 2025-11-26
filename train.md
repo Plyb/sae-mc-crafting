@@ -1,5 +1,5 @@
 ```python
-from train_lib import *
+from train_lib import load_crafting_dataset, Tokenizer, Tags, CraftingCNNConfig, parameter_sweep, CraftingCNN, parameter_count, top_predictions_results, predicted_tags, train, train_loss, validation_loss, result_accuracy, tags_accuracy
 ```
 
 ```python
@@ -18,7 +18,7 @@ config = CraftingCNNConfig(
 ```
 
 ```python
-parameter_sweep(dataset, tokenizer, tags, [config], {'lr': [0.01, 0.02]})
+(config, hyperparameters), _ = parameter_sweep(dataset, tokenizer, tags, [config], {'lr': [0.01, 0.02]})
 ```
 
 ```python

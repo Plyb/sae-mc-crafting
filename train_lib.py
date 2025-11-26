@@ -180,6 +180,9 @@ def split_loss(split: str):
 train_loss = split_loss('train')
 validation_loss = split_loss('validation')
 
+def time_metric(_: CraftingCNN, _0: DatasetDict, _1: int):
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
 def result_accuracy(model: CraftingCNN, dataset: DatasetDict, batch_size: int):
     tokenizer = model.tokenizer
 
@@ -248,15 +251,19 @@ class Hyperparameters:
     betas: Tuple[float, float] = (0.9, 0.999)
     weight_decay: float = 0.01
 
+def flush_print(*args):
+    print(*args, flush=True)
+
 def train(
         model: CraftingCNN,
         dataset: DatasetDict,
         metrics: Dict[str, Callable[[CraftingCNN, DatasetDict, int], Any]],
         max_batches: float = float('inf'),
         hyperparameters: Hyperparameters = Hyperparameters(),
-        log = print
+        log = flush_print
 ):
     run_id = datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
+    log(f'training run: {run_id}')
 
     checkpoint_folder = f'/home/kobyjl/nobackup/autodelete/cs674/final/runs/{run_id}/checkpoints'
 
@@ -318,7 +325,7 @@ def parameter_sweep(dataset: DatasetDict, tokenizer: Tokenizer, tags: Tags, conf
         capped_dataset = DatasetDict({ 'train': dataset['train'].select(range(min(5_000, len(dataset['train'])))) })
         score = -train_loss(cnn, capped_dataset, batch_size)
 
-        print(cnn_config, train_parameters, score)
+        print(cnn_config, train_parameters, score, flush=True)
         if best_combo_score is None or score > best_combo_score:
             best_combo_score = score
             best_combo = (cnn_config, train_parameters)
