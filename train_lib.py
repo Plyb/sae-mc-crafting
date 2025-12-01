@@ -262,7 +262,7 @@ def train(
         hyperparameters: Hyperparameters = Hyperparameters(),
         log = flush_print
 ):
-    run_id = datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
+    run_id = datetime.now().strftime('%Y-%m-%d-%H-%M-%S.%f')
     log(f'training run: {run_id}')
 
     checkpoint_folder = f'/home/kobyjl/nobackup/autodelete/cs674/final/runs/{run_id}/checkpoints'

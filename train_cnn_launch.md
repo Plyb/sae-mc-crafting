@@ -32,6 +32,7 @@ def do_training_run(
     
 
 def main(size: DatasetSize):
+    print(size)
     tokenizer = Tokenizer()
     tags = Tags(tokenizer)
 
@@ -97,15 +98,32 @@ def main(size: DatasetSize):
                 n_layers_1by1=128,
             ),
         ]
+    elif size == 'medium' or size == 'large':
+        configs = [
+            CraftingCNNConfig(
+                embedding_dim=256,
+                hidden_dim=192,
+                n_layers_2by2=128,
+                n_layers_1by1=128,
+            ),
+            CraftingCNNConfig(
+                embedding_dim=768,
+                hidden_dim=192,
+                n_layers_2by2=128,
+                n_layers_1by1=128,
+            ),
+            CraftingCNNConfig(
+                embedding_dim=128,
+                hidden_dim=256,
+                n_layers_2by2=96,
+                n_layers_1by1=64,
+            )
+        ]
     else:
         raise Exception(f'unrecognized size: {size}')
     do_training_run(dataset, tokenizer, tags, configs, hyperparameter_options)
 
 
-```
-
-```python
-main('tiny')
 ```
 
 ```python
@@ -122,13 +140,12 @@ def size_check():
     tags = Tags(tokenizer)
 
     config = CraftingCNNConfig(
-        embedding_dim=96,
-        hidden_dim=64,
+        embedding_dim=128,
+        hidden_dim=128,
         n_layers_2by2=128,
         n_layers_1by1=128,
     )
     cnn = CraftingCNN(config, tokenizer, tags).to('cuda')
     return parameter_count(cnn)
-size_check()
 ```
 
