@@ -1,4 +1,4 @@
-from collections import deque
+from collections import deque, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 import gc
@@ -62,6 +62,11 @@ class Tags:
                 except KeyError:
                     pass # not all items in the key dictionary are used as result items
         self.item_ids_to_tag_ids = self.item_ids_to_tag_ids.to('cuda')
+
+        self.items_to_tags = defaultdict(list)
+        for tag, items in self.tags.items():
+            for item in items:
+                self.items_to_tags[item].append(tag)
 
     def num_tags(self):
         return len(self.tags.keys())
@@ -276,6 +281,8 @@ def train(
 
     dataloader = DataLoader(dataset['train'], shuffle=True, batch_size=batch_size) # pyright: ignore
     dataloader = fabric.setup_dataloaders(dataloader)
+
+    log('init', {name: metric(model, dataset, batch_size) for name, metric in metrics.items()})
 
     last_val_losses = deque([float('inf')], maxlen=10)
     best_val_loss_so_far = float('inf')

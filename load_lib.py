@@ -33,3 +33,10 @@ def load_small():
     run_id = '2025-11-26-12-30-35.431228'
     return load_pretrained_cnn(run_id, config)
 
+import torch
+from train_lib import top_predictions_results
+from typing import List
+
+def predict_output(model: CraftingCNN, recipe: List[List[int]], tokenizer: Tokenizer):
+    results_logits, _, _ = model(torch.tensor([recipe]).to('cuda'))
+    return top_predictions_results(tokenizer, results_logits[0])
