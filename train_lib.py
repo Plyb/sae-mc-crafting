@@ -46,6 +46,9 @@ class Tokenizer:
 
     def decode_result_items(self, result_token_ids: Int[torch.Tensor, "b"]) -> List[str]:
         return [self.result_item_lookup[id] for id in result_token_ids.tolist()]
+    
+    def decode_input_items(self, result_token_ids: Int[torch.Tensor, "b"]) -> List[str]:
+        return [self.input_item_lookup[id] for id in result_token_ids.tolist()]
 
 class Tags:
     def __init__(self, tokenizer: Tokenizer):
